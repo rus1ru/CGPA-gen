@@ -1,0 +1,5 @@
+tabula-py
+xlsxwriter
+pandas
+jpype1
+openpyxl

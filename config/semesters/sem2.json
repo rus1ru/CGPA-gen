@@ -24,7 +24,9 @@
     {
       "code": "EN1020",
       "name": "SIGNALS",
-      "credits": 3
+      "credits": 3,
+      "index_col": 1,
+      "grade_col": 6
     },
     {
       "code": "EN1054",
@@ -39,7 +41,9 @@
     {
       "code": "EN1971",
       "name": "COMSKILLS",
-      "credits": 3
+      "credits": 3,
+      "index_col": 1,
+      "grade_col": 6
     },
     {
       "code": "MA1024",

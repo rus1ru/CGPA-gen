@@ -24,6 +24,7 @@ CORRECTIONS_FILE = BASE_DIR/"config"/"corrections.json"
 SEMESTER_CONFIG_DIR = BASE_DIR/"config"/"semesters"
 RESULTS_FOLDER = BASE_DIR/"data"/"results"  # Folder containing PDF files
 OUTPUT_FOLDER = BASE_DIR/"output/"
+CACHE_FOLDER = BASE_DIR/"data"/"cache"
 
 GRADES = {}
 
@@ -121,28 +122,42 @@ def load_semester_config(filepath):
 # PDF EXTRACTION FUNCTIONS
 # ============================================================================
 
-def extract_results_from_pdf(pdf_path, valid_indices):
+def extract_results_from_pdf(pdf_path, valid_indices, module_code, semester_name, index_col=0, grade_col=1):
     """
-    Extract index and grade pairs from a PDF file
+    Extract index and grade pairs from a PDF file (with caching)
     Returns: list of tuples [(index, grade), ...]
     """
+    import hashlib
+
+    os.makedirs(CACHE_FOLDER, exist_ok=True)
+
+    # Generate file hash to detect PDF changes
+    hasher = hashlib.md5()
+    with open(pdf_path, 'rb') as f:
+        buf = f.read()
+        hasher.update(buf)
+    file_hash = hasher.hexdigest()
+
+    cache_file = CACHE_FOLDER / f"{semester_name}_{module_code}_{file_hash}.json"
+
+    if os.path.exists(cache_file):
+        print(f"  - Loading cached results for '{pdf_path.name}'...")
+        with open(cache_file, 'r') as f:
+            cached_data = json.load(f)
+            return [(int(k), v) for k, v in cached_data.items() if int(k) in valid_indices]
+
     print(f"  - Processing '{pdf_path}'...")
     
     grade_tables = tabula.read_pdf(pdf_path, pages="all", pandas_options={'header': None})
     index_grade_pairs = []
     
     for tbl in grade_tables:
-        if not tbl.empty and len(tbl.columns) > 1:
+        if not tbl.empty and len(tbl.columns) > max(index_col, grade_col):
             try:
                 # Check if tbl keys are integers (header=None produces int cols)
-                if 0 in tbl.columns and 1 in tbl.columns:
-                    # Convert to list ignoring the first header row if it was scraped as data
-                    if pdf_path.name in ["EN1020.pdf", "EN1971.pdf"]:
-                        idxs = tbl[1].tolist()
-                        grades = tbl[6].tolist()
-                    else:
-                        idxs = tbl[0].tolist()
-                        grades = tbl[1].tolist()
+                if index_col in tbl.columns and grade_col in tbl.columns:
+                    idxs = tbl[index_col].tolist()
+                    grades = tbl[grade_col].tolist()
                     pairs = list(zip(idxs, grades))
                     index_grade_pairs.extend(pairs)
             except Exception as e:
@@ -150,6 +165,7 @@ def extract_results_from_pdf(pdf_path, valid_indices):
     
     # Filter valid entries against student database
     valid_results = []
+    cache_data = {}
     for idx_str, grade in index_grade_pairs:
         if str(idx_str) != "nan" and str(idx_str).strip() != "Index No.":
             try:
@@ -159,11 +175,16 @@ def extract_results_from_pdf(pdf_path, valid_indices):
                     continue
                     
                 idx = int(clean_idx_str)
+                cache_data[str(idx)] = grade
                 if idx in valid_indices:
                     valid_results.append((idx, grade))
             except ValueError:
                 continue
-    
+
+    # Save to cache
+    with open(cache_file, 'w') as f:
+        json.dump(cache_data, f)
+
     return valid_results
 
 def load_all_module_results(semester_config, course_info, corrections=None):
@@ -195,7 +216,13 @@ def load_all_module_results(semester_config, course_info, corrections=None):
             }
             
             # Extract results from PDF
-            module_results = extract_results_from_pdf(pdf_path, valid_indices)
+            index_col = module_info.get("index_col", 0)
+            grade_col = module_info.get("grade_col", 1)
+
+            module_results = extract_results_from_pdf(
+                pdf_path, valid_indices, module_code, semester_name,
+                index_col=index_col, grade_col=grade_col
+            )
             
             for idx, grade in module_results:
                 if idx not in results:
@@ -699,17 +726,21 @@ def main():
         print("  2. Calculate CGPA (All Semesters)")
         print("  q. Quit")
         
-        choice = input("\nEnter choice (1/2/q): ").strip().lower()
-        
-        if choice == '1':
-            calculate_sgpa_flow(students_db, corrections)
-        elif choice == '2':
-            calculate_cgpa_flow(students_db, corrections)
-        elif choice == 'q':
-            print("Exiting...")
+        try:
+            choice = input("\nEnter choice (1/2/q): ").strip().lower()
+
+            if choice == '1':
+                calculate_sgpa_flow(students_db, corrections)
+            elif choice == '2':
+                calculate_cgpa_flow(students_db, corrections)
+            elif choice == 'q':
+                print("Exiting...")
+                break
+            else:
+                print("Invalid choice.")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting...")
             break
-        else:
-            print("Invalid choice.")
 
 if __name__ == "__main__":
     main()
